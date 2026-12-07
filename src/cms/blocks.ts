@@ -38,6 +38,15 @@ export const blockSchemas = {
 } as const;
 
 export type BlockType = keyof typeof blockSchemas;
+
+/** Names shown to editors. */
+export const blockLabels: Record<BlockType, string> = {
+  "text-image": "Text mit Bild",
+  "card-reel": "Card Reel",
+};
+
+/** What an editor submits: like `BlockData`, but fields with defaults are optional. */
+export type BlockInput<T extends BlockType> = z.input<(typeof blockSchemas)[T]>;
 export type BlockData<T extends BlockType> = z.infer<(typeof blockSchemas)[T]>;
 
 /** A validated block, discriminated by `type`. */

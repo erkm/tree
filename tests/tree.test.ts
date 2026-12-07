@@ -62,14 +62,14 @@ describe("redirect pages", () => {
   it("rejects redirect chains", () => {
     const chain = [...pages, page("c-link-2", "a", { type: "redirect", redirectTargetId: "c-link" })];
     expect(() => canonicalPath(chain, chain.at(-1)!)).toThrow(/another redirect/);
-    expect(redirectTargetError(pages, "y", "c-link")).toMatch(/content page/);
+    expect(redirectTargetError(pages, "y", "c-link")).toMatch(/Inhaltsseite/);
   });
 
   it("validates redirect targets", () => {
     expect(redirectTargetError(pages, "y", "c")).toBeNull();
-    expect(redirectTargetError(pages, "y", "y")).toMatch(/itself/);
-    expect(redirectTargetError(pages, "y", "missing")).toMatch(/does not exist/);
-    expect(redirectTargetError(pages, "b", "y")).toMatch(/children/);
+    expect(redirectTargetError(pages, "y", "y")).toMatch(/sich selbst/);
+    expect(redirectTargetError(pages, "y", "missing")).toMatch(/existiert nicht/);
+    expect(redirectTargetError(pages, "b", "y")).toMatch(/Unterseiten/);
   });
 });
 
@@ -84,9 +84,9 @@ describe("forest", () => {
   it("allows moves between trees but not below itself or a redirect", () => {
     expect(moveError(pages, "b", "x")).toBeNull();
     expect(moveError(pages, "b", null)).toBeNull();
-    expect(moveError(pages, "a", "c")).toMatch(/below itself/);
-    expect(moveError(pages, "a", "a")).toMatch(/below itself/);
-    expect(moveError(pages, "y", "c-link")).toMatch(/redirect page cannot have children/);
-    expect(moveError(pages, "y", "missing")).toMatch(/does not exist/);
+    expect(moveError(pages, "a", "c")).toMatch(/unter sich selbst/);
+    expect(moveError(pages, "a", "a")).toMatch(/unter sich selbst/);
+    expect(moveError(pages, "y", "c-link")).toMatch(/keine Unterseiten/);
+    expect(moveError(pages, "y", "missing")).toMatch(/existiert nicht/);
   });
 });

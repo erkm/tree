@@ -89,8 +89,8 @@ export function buildForest<P extends TreePage>(pages: readonly P[]): TreeNode<P
 }
 
 /**
- * Checks whether a page may be moved under `newParentId`. Returns a reason if
- * not: the new parent must exist, must not be a redirect page, and must not be
+ * Checks whether a page may be moved under `newParentId`. Returns a reason
+ * (shown to editors, hence German) if not: the new parent must exist, must not be a redirect page, and must not be
  * the page itself or one of its descendants.
  */
 export function moveError(
@@ -101,10 +101,10 @@ export function moveError(
   if (newParentId === null) return null;
   const index = byId(pages);
   const parent = index.get(newParentId);
-  if (!parent) return "Parent page does not exist";
-  if (parent.type === "redirect") return "A redirect page cannot have children";
+  if (!parent) return "Die übergeordnete Seite existiert nicht.";
+  if (parent.type === "redirect") return "Eine Weiterleitung kann keine Unterseiten haben.";
   for (let p: TreePage | undefined = parent; p; ) {
-    if (p.id === pageId) return "A page cannot be moved below itself";
+    if (p.id === pageId) return "Eine Seite kann nicht unter sich selbst verschoben werden.";
     p = p.parentId === null ? undefined : index.get(p.parentId);
   }
   return null;
@@ -116,10 +116,10 @@ export function redirectTargetError(
   pageId: string,
   targetId: string,
 ): string | null {
-  if (targetId === pageId) return "A page cannot redirect to itself";
+  if (targetId === pageId) return "Eine Seite kann nicht auf sich selbst weiterleiten.";
   const target = pages.find((p) => p.id === targetId);
-  if (!target) return "Redirect target does not exist";
-  if (target.type !== "content") return "Redirect target must be a content page";
-  if (pages.some((p) => p.parentId === pageId)) return "A page with children cannot become a redirect";
+  if (!target) return "Das Ziel der Weiterleitung existiert nicht.";
+  if (target.type !== "content") return "Das Ziel einer Weiterleitung muss eine Inhaltsseite sein.";
+  if (pages.some((p) => p.parentId === pageId)) return "Eine Seite mit Unterseiten kann keine Weiterleitung sein.";
   return null;
 }

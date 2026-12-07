@@ -15,13 +15,25 @@ Block-based CMS: Next.js (App Router), TypeScript, Drizzle ORM, PostgreSQL, pnpm
 - Tree rules the database cannot express live in `src/cms/tree.ts` (pure functions);
   go through `src/cms/pages.ts` for writes so they are enforced.
 
+## Admin UI
+
+- `/admin` (German UI): page tree, page form, block editor. Pages in
+  `src/app/admin/`, client components in `src/components/admin/`, all writes go
+  through the server actions in `src/app/admin/actions.ts`.
+- Access is one shared password from `ADMIN_PASSWORD` (`src/admin/auth.ts`). Without
+  it the admin is open in development and disabled in production. Every admin page
+  and server action must call `requireAdmin()`.
+- A new block type also needs an editor and an empty value in
+  `src/components/admin/block-editor.tsx` (the compiler enforces it).
+- Messages of `PageValidationError` are shown to editors, so they are German.
+
 ## Commands
 
 ```sh
 pnpm db:up        # start local PostgreSQL, create role and databases (run once per session)
 pnpm db:migrate   # apply migrations from drizzle/
 pnpm db:seed      # sample pages, only if the database is empty
-pnpm dev          # http://localhost:3000, e.g. /service/wartung
+pnpm dev          # http://localhost:3000, e.g. /service/wartung and /admin
 pnpm typecheck
 pnpm test         # integration tests run only if DATABASE_URL_TEST is set:
                   # DATABASE_URL_TEST=postgres://tree:tree@localhost:5432/tree_test pnpm test
