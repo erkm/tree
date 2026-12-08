@@ -69,6 +69,14 @@ export function PageForm({ action, mode, parents, targets, initial }: Props) {
         </select>
       </label>
       <label>
+        Eigene Adresse (optional)
+        <input {...field("pathOverride")} placeholder="/kontakt" />
+        <small>
+          Ersetzt die Adresse, die sich aus dem Baum ergibt; Unterseiten hängen darunter. „/“ macht die Seite
+          zur Startseite.
+        </small>
+      </label>
+      <label>
         Status
         <select {...field("status")}>
           <option value="draft">Entwurf</option>

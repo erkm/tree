@@ -3,6 +3,8 @@
 import { useRef, useState, useTransition, type ComponentType } from "react";
 import { saveBlocksAction, type FormState } from "@/app/admin/actions";
 import { blockLabels, type BlockInput, type BlockType } from "@/cms/blocks";
+import { ImageField } from "./image-field";
+import { DragHandle, move, SortableList, useSortableItem } from "./sortable";
 
 type EditorProps<T extends BlockType> = {
   data: BlockInput<T>;
@@ -32,8 +34,11 @@ function TextImageEditor({ data, onChange }: EditorProps<"text-image">) {
     <>
       <Field label="Überschrift" value={data.heading} onChange={(heading) => onChange({ ...data, heading })} />
       <Field label="Text" multiline value={data.text} onChange={(text) => onChange({ ...data, text })} />
-      <Field label="Bild (URL)" value={data.image.src} onChange={(src) => onChange({ ...data, image: { ...data.image, src } })} />
-      <Field label="Bildbeschreibung" value={data.image.alt} onChange={(alt) => onChange({ ...data, image: { ...data.image, alt } })} />
+      <ImageField
+        label="Bild"
+        image={data.image}
+        onChange={(image) => onChange({ ...data, image: image ?? { src: "", alt: "" } })}
+      />
       <label>
         Bildposition
         <select
@@ -67,14 +72,7 @@ function CardReelEditor({ data, onChange }: EditorProps<"card-reel">) {
           <Field label="Titel" value={card.title} onChange={(title) => patch(i, { ...card, title })} />
           <Field label="Text" value={card.text} onChange={(text) => patch(i, { ...card, text })} />
           {/* Image and link are optional: they are dropped when their fields are empty. */}
-          <Field
-            label="Bild (URL)"
-            value={card.image?.src}
-            onChange={(src) => patch(i, { ...card, image: src ? { src, alt: card.image?.alt ?? "" } : undefined })}
-          />
-          {card.image && (
-            <Field label="Bildbeschreibung" value={card.image.alt} onChange={(alt) => patch(i, { ...card, image: { ...card.image!, alt } })} />
-          )}
+          <ImageField label="Bild" image={card.image} onChange={(image) => patch(i, { ...card, image })} />
           <Field
             label="Link (Adresse)"
             value={card.link?.href}
@@ -113,6 +111,26 @@ function swap<T>(list: readonly T[], i: number, j: number): T[] {
   return copy;
 }
 
+function SortableBlock(props: {
+  block: Draft;
+  number: number;
+  onChange: (data: BlockInput<BlockType>) => void;
+  onRemove: () => void;
+}) {
+  const { block, number } = props;
+  const { ref, style, handle } = useSortableItem(String(block.key));
+  const Editor = editors[block.type] as ComponentType<EditorProps<BlockType>>;
+  return (
+    <fieldset ref={ref} style={style} className="admin-block">
+      <legend>
+        <DragHandle label={`Block ${number} verschieben`} {...handle} /> {number}. {blockLabels[block.type]}{" "}
+        <button type="button" onClick={props.onRemove}>Entfernen</button>
+      </legend>
+      <Editor data={block.data} onChange={props.onChange} />
+    </fieldset>
+  );
+}
+
 export function BlockEditor(props: {
   pageId: string;
   initial: { type: BlockType; data: BlockInput<BlockType> }[];
@@ -134,24 +152,22 @@ export function BlockEditor(props: {
 
   return (
     <div className="admin-form">
-      {blocks.length === 0 && <p>Diese Seite hat noch keine Blöcke.</p>}
-      {blocks.map((block, i) => {
-        const Editor = editors[block.type] as ComponentType<EditorProps<BlockType>>;
-        return (
-          <fieldset key={block.key} className="admin-block">
-            <legend>
-              {i + 1}. {blockLabels[block.type]}{" "}
-              <button type="button" disabled={i === 0} onClick={() => change(swap(blocks, i, i - 1))} aria-label={`Block ${i + 1} nach oben`}>↑</button>{" "}
-              <button type="button" disabled={i === blocks.length - 1} onClick={() => change(swap(blocks, i, i + 1))} aria-label={`Block ${i + 1} nach unten`}>↓</button>{" "}
-              <button type="button" onClick={() => change(blocks.filter((b) => b.key !== block.key))}>Entfernen</button>
-            </legend>
-            <Editor
-              data={block.data}
-              onChange={(data) => change(blocks.map((b) => (b.key === block.key ? { ...b, data } : b)))}
-            />
-          </fieldset>
-        );
-      })}
+      {blocks.length === 0 ? (
+        <p>Diese Seite hat noch keine Blöcke.</p>
+      ) : (
+        <p className="admin-hint">Reihenfolge ändern: Block am Griff ⠿ ziehen.</p>
+      )}
+      <SortableList ids={blocks.map((b) => String(b.key))} onMove={(from, to) => change(move(blocks, from, to))}>
+        {blocks.map((block, i) => (
+          <SortableBlock
+            key={block.key}
+            block={block}
+            number={i + 1}
+            onChange={(data) => change(blocks.map((b) => (b.key === block.key ? { ...b, data } : b)))}
+            onRemove={() => change(blocks.filter((b) => b.key !== block.key))}
+          />
+        ))}
+      </SortableList>
 
       <p className="admin-add-block">
         <select value={newType} onChange={(e) => setNewType(e.target.value as BlockType)} aria-label="Blocktyp">

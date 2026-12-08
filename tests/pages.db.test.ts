@@ -143,11 +143,47 @@ describe.skipIf(!url)("pages (database)", () => {
         .sort((p, q) => p.position - q.position)
         .map((p) => p.slug);
     expect(await order()).toEqual(["c", "d", "e"]);
-    await cms.moveSibling(e.id, -1);
-    await cms.moveSibling(c.id, 1);
+    await cms.reorderSiblings(a.id, [e.id, c.id, d.id]);
     expect(await order()).toEqual(["e", "c", "d"]);
-    await cms.moveSibling(d.id, 1); // already last
-    expect(await order()).toEqual(["e", "c", "d"]);
+    // The list must name exactly the children of that parent.
+    await expect(cms.reorderSiblings(a.id, [e.id, c.id])).rejects.toThrow(/inzwischen geändert/);
+    await expect(cms.reorderSiblings(a.id, [e.id, c.id, c.id])).rejects.toThrow(/inzwischen geändert/);
+    await expect(cms.reorderSiblings(null, [e.id, c.id, d.id])).rejects.toThrow(/inzwischen geändert/);
+  });
+
+  it("serves a page and its subtree under a custom path", async () => {
+    const { a, x, c } = await twoTrees();
+    const fields = { parentId: null, slug: "a", title: "A", status: "published" as const };
+    await cms.updatePage(a.id, { ...fields, pathOverride: "kurz/" });
+    expect((await cms.getPage(a.id))?.pathOverride).toBe("/kurz");
+    expect(await cms.resolvePath(["kurz", "c"])).toMatchObject({ kind: "content", path: "/kurz/c" });
+    expect(await cms.resolvePath(["a", "c"])).toBeNull();
+    expect(await cms.resolvePath(["x", "c"])).toMatchObject({ kind: "redirect", to: "/kurz/c" });
+
+    // "/" is the home page; children then sit at the top level.
+    await cms.updatePage(a.id, { ...fields, pathOverride: "/" });
+    expect(await cms.resolvePath([])).toMatchObject({ kind: "content", path: "/" });
+    expect(await cms.resolvePath(["c"])).toMatchObject({ kind: "content", path: "/c" });
+
+    // Clearing it restores the path from the tree.
+    await cms.updatePage(a.id, { ...fields, pathOverride: "" });
+    expect(await cms.resolvePath(["a", "c"])).toMatchObject({ kind: "content" });
+    void x;
+    void c;
+  });
+
+  it("rejects custom paths that collide or are reserved", async () => {
+    const { a, x, c } = await twoTrees();
+    const of = (p: typeof a) => ({ parentId: p.parentId, slug: p.slug, title: p.title, status: p.status });
+    await expect(cms.updatePage(x.id, { ...of(x), pathOverride: "/a/c" })).rejects.toThrow(/schon von „C“ verwendet/);
+    await expect(cms.updatePage(x.id, { ...of(x), pathOverride: "/admin/x" })).rejects.toThrow(/reserviert/);
+    await expect(cms.updatePage(x.id, { ...of(x), pathOverride: "/Not ok" })).rejects.toThrow(/eigene Adresse/);
+    // A new page must not take a path that another page's override occupies …
+    await cms.updatePage(c.id, { ...of(c), pathOverride: "/x/neu" });
+    await expect(cms.createPage({ parentId: x.id, slug: "neu", title: "Neu" })).rejects.toThrow(/schon von „C“/);
+    // … and an override must not push a child onto a reserved path.
+    await cms.createPage({ parentId: a.id, slug: "admin", title: "Kind" });
+    await expect(cms.updatePage(a.id, { ...of(a), pathOverride: "/" })).rejects.toThrow(/„Kind“ die reservierte Adresse/);
   });
 
   it("rejects invalid block data without touching existing blocks", async () => {

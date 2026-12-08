@@ -8,8 +8,34 @@ export type TreePage = {
   slug: string;
   position: number;
   type: "content" | "redirect";
+  status: "draft" | "published";
   redirectTargetId: string | null;
+  /** Custom path ("/" or "/a/b") replacing the one derived from the tree. */
+  pathOverride: string | null;
 };
+
+const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+export function isSlug(value: string): boolean {
+  return SLUG.test(value);
+}
+
+/**
+ * Normalises what an editor typed as a custom path: "" means none, a leading
+ * slash is added, a trailing one removed. Returns `error` if a segment is not a slug.
+ */
+export function parsePathOverride(raw: string): { value: string | null } | { error: string } {
+  const trimmed = raw.trim();
+  if (trimmed === "") return { value: null };
+  const segments = trimmed.split("/").filter(Boolean);
+  if (trimmed.includes("//") || !segments.every(isSlug)) {
+    return {
+      error:
+        "Die eigene Adresse darf nur aus Abschnitten mit Kleinbuchstaben, Ziffern und Bindestrichen bestehen, z. B. /ueber-uns/team.",
+    };
+  }
+  return { value: "/" + segments.join("/") };
+}
 
 export type TreeNode<P extends TreePage> = P & { children: TreeNode<P>[] };
 
@@ -17,7 +43,11 @@ function byId<P extends TreePage>(pages: readonly P[]): Map<string, P> {
   return new Map(pages.map((p) => [p.id, p]));
 }
 
-/** Slugs from the root down to the page. Throws on a broken or cyclic parent chain. */
+/**
+ * Path segments of a page: the slugs from the root down, or, from the nearest
+ * page with a path override on, that override. Throws on a broken or cyclic
+ * parent chain.
+ */
 export function pathSegments(pages: readonly TreePage[], pageId: string): string[] {
   const index = byId(pages);
   const segments: string[] = [];
@@ -27,6 +57,10 @@ export function pathSegments(pages: readonly TreePage[], pageId: string): string
   for (;;) {
     if (seen.has(current.id)) throw new Error(`Cycle in parent chain of page ${pageId}`);
     seen.add(current.id);
+    if (current.pathOverride !== null) {
+      segments.unshift(...current.pathOverride.split("/").filter(Boolean));
+      return segments;
+    }
     segments.unshift(current.slug);
     if (current.parentId === null) return segments;
     const parent = index.get(current.parentId);
@@ -35,23 +69,38 @@ export function pathSegments(pages: readonly TreePage[], pageId: string): string
   }
 }
 
+/** URL path of the page itself, whatever its type. */
 export function pagePath(pages: readonly TreePage[], pageId: string): string {
   return "/" + pathSegments(pages, pageId).join("/");
 }
 
-/** The page at the given position in the forest, whatever its type. */
-export function findBySegments<P extends TreePage>(
+/** The page with the given URL path, whatever its type and status. */
+export function findByPath<P extends TreePage>(pages: readonly P[], path: string): P | undefined {
+  return pages.find((p) => pagePath(pages, p.id) === path);
+}
+
+/** Two pages that share a URL path, if any. */
+export function duplicatePath<P extends TreePage>(
   pages: readonly P[],
-  segments: readonly string[],
-): P | undefined {
-  let parentId: string | null = null;
-  let found: P | undefined;
-  for (const slug of segments) {
-    found = pages.find((p) => p.parentId === parentId && p.slug === slug);
-    if (!found) return undefined;
-    parentId = found.id;
+): { path: string; pages: [P, P] } | null {
+  const seen = new Map<string, P>();
+  for (const page of pages) {
+    const path = pagePath(pages, page.id);
+    const other = seen.get(path);
+    if (other) return { path, pages: [other, page] };
+    seen.set(path, page);
   }
-  return found;
+  return null;
+}
+
+/** A page is publicly reachable if it and all its ancestors are published. */
+export function isReachable(pages: readonly TreePage[], page: TreePage): boolean {
+  const index = byId(pages);
+  for (let p: TreePage | undefined = page; p; ) {
+    if (p.status !== "published") return false;
+    p = p.parentId === null ? undefined : index.get(p.parentId);
+  }
+  return true;
 }
 
 /** The canonical content page for a page: itself, or the target of a redirect page. */

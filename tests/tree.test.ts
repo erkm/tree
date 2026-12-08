@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   buildForest,
   canonicalPath,
-  findBySegments,
+  duplicatePath,
+  findByPath,
+  isReachable,
+  parsePathOverride,
   moveError,
   pagePath,
   redirectTargetError,
@@ -19,7 +22,9 @@ const page = (
   slug: id,
   position: 0,
   type: "content",
+  status: "published",
   redirectTargetId: null,
+  pathOverride: null,
   ...extra,
 });
 
@@ -40,16 +45,60 @@ describe("paths", () => {
     expect(pagePath(pages, "x")).toBe("/x");
   });
 
-  it("finds pages by path segments in either tree", () => {
-    expect(findBySegments(pages, ["a", "b", "c"])?.id).toBe("c");
-    expect(findBySegments(pages, ["x", "c-link"])?.id).toBe("c-link");
-    expect(findBySegments(pages, ["a", "y"])).toBeUndefined();
-    expect(findBySegments(pages, [])).toBeUndefined();
+  it("finds pages by path in either tree", () => {
+    expect(findByPath(pages, "/a/b/c")?.id).toBe("c");
+    expect(findByPath(pages, "/x/c-link")?.id).toBe("c-link");
+    expect(findByPath(pages, "/a/y")).toBeUndefined();
+    expect(findByPath(pages, "/")).toBeUndefined();
   });
 
   it("detects a cyclic parent chain", () => {
     const cyclic = [page("p", "q"), page("q", "p")];
     expect(() => pagePath(cyclic, "p")).toThrow(/Cycle/);
+  });
+});
+
+describe("path overrides", () => {
+  // b gets a custom path; its child c follows, its parent a does not.
+  const custom = pages.map((p) => (p.id === "b" ? { ...p, pathOverride: "/short" } : p));
+
+  it("replaces the derived path for the page and its descendants", () => {
+    expect(pagePath(custom, "b")).toBe("/short");
+    expect(pagePath(custom, "c")).toBe("/short/c");
+    expect(pagePath(custom, "a")).toBe("/a");
+    expect(findByPath(custom, "/a/b")).toBeUndefined();
+    expect(canonicalPath(custom, custom.find((p) => p.id === "c-link")!)).toBe("/short/c");
+  });
+
+  it("can make a page the home page", () => {
+    const home = pages.map((p) => (p.id === "a" ? { ...p, pathOverride: "/" } : p));
+    expect(pagePath(home, "a")).toBe("/");
+    expect(pagePath(home, "c")).toBe("/b/c");
+    expect(findByPath(home, "/")?.id).toBe("a");
+  });
+
+  it("detects pages that end up with the same path", () => {
+    expect(duplicatePath(custom)).toBeNull();
+    const clash = pages.map((p) => (p.id === "y" ? { ...p, pathOverride: "/a/b" } : p));
+    expect(duplicatePath(clash)).toMatchObject({ path: "/a/b" });
+  });
+
+  it("normalises what editors type", () => {
+    expect(parsePathOverride("  ")).toEqual({ value: null });
+    expect(parsePathOverride("ueber-uns/team/")).toEqual({ value: "/ueber-uns/team" });
+    expect(parsePathOverride("/")).toEqual({ value: "/" });
+    expect(parsePathOverride("/Über uns")).toHaveProperty("error");
+    expect(parsePathOverride("/a//b")).toHaveProperty("error");
+  });
+});
+
+describe("reachability", () => {
+  it("needs the page and all ancestors to be published", () => {
+    const draft = pages.map((p) => (p.id === "b" ? { ...p, status: "draft" as const, pathOverride: "/short" } : p));
+    const get = (id: string) => draft.find((p) => p.id === id)!;
+    expect(isReachable(draft, get("a"))).toBe(true);
+    expect(isReachable(draft, get("b"))).toBe(false);
+    expect(isReachable(draft, get("c"))).toBe(false);
   });
 });
 

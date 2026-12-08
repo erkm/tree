@@ -8,6 +8,13 @@
       "when": 1796672164822,
       "tag": "0000_stormy_namora",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796711904017,
+      "tag": "0001_gigantic_komodo",
+      "breakpoints": true
     }
   ]
 }

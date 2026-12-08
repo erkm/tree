@@ -7,10 +7,24 @@ import { de } from "zod/locales";
 import { requireAdmin, signIn, signOut } from "@/admin/auth";
 import { blockLabels, isBlockType, parseBlock } from "@/cms/blocks";
 import {
+  createFolder,
+  deleteFile,
+  deleteFolder,
+  listMedia,
+  MediaError,
+  presignUpload,
+  registerUpload,
+  renameFolder,
+  storage,
+  updateFile,
+  type MediaFile,
+  type MediaListing,
+} from "@/cms/media";
+import {
   createPage,
   deletePage,
   getPage,
-  moveSibling,
+  reorderSiblings,
   PageValidationError,
   setBlocks,
   updatePage,
@@ -33,6 +47,7 @@ function pageInput(form: FormData): PageInput {
     slug: text(form, "slug"),
     title: text(form, "title"),
     status: text(form, "status") === "published" ? "published" : "draft",
+    pathOverride: text(form, "pathOverride"),
     meta: {
       description: text(form, "description") || undefined,
       ogImage: text(form, "ogImage") || undefined,
@@ -94,10 +109,15 @@ export async function deletePageAction(id: string, _: FormState): Promise<FormSt
   redirect("/admin");
 }
 
-export async function moveSiblingAction(id: string, delta: -1 | 1): Promise<void> {
+export async function reorderSiblingsAction(parentId: string | null, orderedIds: string[]): Promise<FormState> {
   await requireAdmin();
-  await moveSibling(id, delta === -1 ? -1 : 1);
+  try {
+    await reorderSiblings(parentId, orderedIds);
+  } catch (error) {
+    return { error: message(error) };
+  }
   revalidatePath("/", "layout");
+  return { saved: true };
 }
 
 export async function saveBlocksAction(
@@ -124,4 +144,66 @@ export async function saveBlocksAction(
   await setBlocks(pageId, blocks);
   revalidatePath("/", "layout");
   return { saved: true };
+}
+
+/** Result of a media action: the data, or a message for the editor. */
+export type MediaResult<T> = { ok: true; data: T } | { ok: false; error: string };
+
+async function media<T>(run: () => Promise<T>): Promise<MediaResult<T>> {
+  await requireAdmin();
+  try {
+    return { ok: true, data: await run() };
+  } catch (error) {
+    if (error instanceof MediaError) return { ok: false, error: error.message };
+    throw error;
+  }
+}
+
+const done = (work: Promise<unknown>): Promise<null> => work.then(() => null);
+
+export async function listMediaAction(
+  folderId: string | null,
+): Promise<MediaResult<MediaListing & { configured: boolean }>> {
+  return media(async () => ({ ...(await listMedia(folderId)), configured: storage() !== null }));
+}
+
+export async function createFolderAction(parentId: string | null, name: string): Promise<MediaResult<null>> {
+  return media(() => done(createFolder(parentId, name)));
+}
+
+export async function renameFolderAction(id: string, name: string): Promise<MediaResult<null>> {
+  return media(() => done(renameFolder(id, name)));
+}
+
+export async function deleteFolderAction(id: string): Promise<MediaResult<null>> {
+  return media(() => done(deleteFolder(id)));
+}
+
+export async function presignUploadAction(input: {
+  name: string;
+  contentType: string;
+  size: number;
+}): Promise<MediaResult<{ key: string; url: string }>> {
+  return media(() => presignUpload(input));
+}
+
+export async function registerUploadAction(input: {
+  folderId: string | null;
+  key: string;
+  name: string;
+  width?: number | null;
+  height?: number | null;
+}): Promise<MediaResult<MediaFile>> {
+  return media(() => registerUpload(input));
+}
+
+export async function updateFileAction(
+  id: string,
+  input: { name: string; alt: string; folderId: string | null },
+): Promise<MediaResult<null>> {
+  return media(() => done(updateFile(id, input)));
+}
+
+export async function deleteFileAction(id: string): Promise<MediaResult<null>> {
+  return media(() => done(deleteFile(id)));
 }

@@ -16,7 +16,11 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   return (
     <div className="admin">
       <header className="admin-header">
-        <Link href="/admin"><strong>Verwaltung</strong></Link>
+        <nav className="admin-nav">
+          <strong>Verwaltung</strong>
+          <Link href="/admin">Seiten</Link>
+          <Link href="/admin/media">Medien</Link>
+        </nav>
         {adminMode() === "password" && (
           <form action={logoutAction}>
             <button type="submit" className="link">Abmelden</button>

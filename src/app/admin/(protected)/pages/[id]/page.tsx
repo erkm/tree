@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { requireAdmin } from "@/admin/auth";
 import { parentOptions, targetOptions } from "@/admin/options";
 import { listPages, loadBlocks } from "@/cms/pages";
-import { canonicalPath, findBySegments, pagePath } from "@/cms/tree";
+import { canonicalPath, isReachable, pagePath } from "@/cms/tree";
 import { BlockEditor } from "@/components/admin/block-editor";
 import { DeleteButton } from "@/components/admin/delete-button";
 import { PageForm } from "@/components/admin/page-form";
@@ -20,8 +20,7 @@ export default async function EditPage({ params }: { params: Promise<{ id: strin
   if (!page) notFound();
 
   const path = pagePath(pages, page.id);
-  const published = pages.filter((p) => p.status === "published");
-  const live = findBySegments(published, path.split("/").filter(Boolean))?.id === page.id;
+  const live = isReachable(pages, page);
   const blocks = page.type === "content" ? await loadBlocks(page.id) : [];
 
   return (
@@ -46,6 +45,7 @@ export default async function EditPage({ params }: { params: Promise<{ id: strin
         initial={{
           parentId: page.parentId ?? "",
           slug: page.slug,
+          pathOverride: page.pathOverride ?? "",
           title: page.title,
           status: page.status,
           description: page.meta.description ?? "",

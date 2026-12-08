@@ -4,7 +4,16 @@ import { z } from "zod";
 import { blocks, pages, type PageRow } from "@/db/schema";
 import { parseBlock, type Block } from "./blocks";
 import { pageMetaSchema, type PageMeta } from "./meta";
-import { canonicalPath, findBySegments, moveError, pagePath, redirectTargetError } from "./tree";
+import {
+  duplicatePath,
+  findByPath,
+  isReachable,
+  isSlug,
+  moveError,
+  pagePath,
+  parsePathOverride,
+  redirectTargetError,
+} from "./tree";
 
 export type ResolvedPage =
   | { kind: "content"; page: PageRow; path: string; blocks: Block[] }
@@ -28,26 +37,21 @@ export async function loadBlocks(pageId: string, database: Db = db): Promise<Blo
 }
 
 /**
- * Resolves URL path segments to a published page. A redirect page resolves to
- * the canonical path of its target, as long as the target is published too.
+ * Resolves URL path segments to a publicly reachable page. A redirect page
+ * resolves to the path of its target, as long as the target is reachable too.
  */
 export async function resolvePath(
   segments: readonly string[],
   database: Db = db,
 ): Promise<ResolvedPage | null> {
   const all = await listPages(database);
-  const published = all.filter((p) => p.status === "published");
-  // Look up among published pages only, so nothing below a draft is reachable.
-  const page = findBySegments(published, segments);
-  if (!page) return null;
+  const page = findByPath(all, "/" + segments.join("/"));
+  if (!page || !isReachable(all, page)) return null;
 
   if (page.type === "redirect") {
-    const target = published.find((p) => p.id === page.redirectTargetId);
-    if (!target) return null;
-    const to = canonicalPath(all, page);
-    // The target's own path must be reachable, too.
-    if (findBySegments(published, to.split("/").filter(Boolean))?.id !== target.id) return null;
-    return { kind: "redirect", page, to };
+    const target = all.find((p) => p.id === page.redirectTargetId);
+    if (!target || !isReachable(all, target)) return null;
+    return { kind: "redirect", page, to: pagePath(all, target.id) };
   }
 
   return {
@@ -61,15 +65,16 @@ export async function resolvePath(
 /** A rule violation with a message that can be shown to editors. */
 export class PageValidationError extends Error {}
 
-/** Root slugs that would collide with application routes. */
-const RESERVED_ROOT_SLUGS = new Set(["admin"]);
-const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+/** First path segments that would collide with application routes. */
+const RESERVED_FIRST_SEGMENTS = new Set(["admin"]);
 
 export type PageInput = {
   parentId: string | null;
   slug: string;
   title: string;
   status: PageRow["status"];
+  /** Custom URL path as typed by the editor; empty or missing for none. */
+  pathOverride?: string | null;
   /** Content pages only. */
   meta?: unknown;
   /** Redirect pages only. */
@@ -83,21 +88,23 @@ function pgErrorCode(error: unknown): string | undefined {
   return undefined;
 }
 
-/** Checks the rules the database cannot express (or would report unreadably). */
+/**
+ * Checks the rules the database cannot express (or would report unreadably).
+ * Returns the normalised path override.
+ */
 function validate(
   all: readonly PageRow[],
   id: string,
   type: PageRow["type"],
   input: PageInput,
-): void {
+): string | null {
+  const override = parsePathOverride(input.pathOverride ?? "");
   const error =
     (input.title.trim() === "" ? "Der Titel darf nicht leer sein." : null) ??
-    (SLUG.test(input.slug)
+    (isSlug(input.slug)
       ? null
       : "Der Slug darf nur Kleinbuchstaben, Ziffern und einzelne Bindestriche enthalten.") ??
-    (input.parentId === null && RESERVED_ROOT_SLUGS.has(input.slug)
-      ? `Der Slug „${input.slug}“ ist auf oberster Ebene reserviert.`
-      : null) ??
+    ("error" in override ? override.error : null) ??
     (all.some((p) => p.id !== id && p.parentId === input.parentId && p.slug === input.slug)
       ? `Der Slug „${input.slug}“ ist auf dieser Ebene schon vergeben.`
       : null) ??
@@ -110,6 +117,35 @@ function validate(
         ? "Nur Weiterleitungen haben ein Ziel."
         : null);
   if (error) throw new PageValidationError(error);
+  const pathOverride = "value" in override ? override.value : null;
+
+  // The change must leave every page, including moved descendants, with a
+  // unique path outside the application's own routes.
+  const next = [
+    ...all.filter((p) => p.id !== id),
+    { id, type, title: input.title, parentId: input.parentId, slug: input.slug, pathOverride },
+  ].map((p) => ({ position: 0, status: "published" as const, redirectTargetId: null, ...p }));
+  for (const page of next) {
+    const path = pagePath(next, page.id);
+    if (RESERVED_FIRST_SEGMENTS.has(path.split("/")[1] ?? "")) {
+      throw new PageValidationError(
+        page.id === id
+          ? `Die Adresse ${path} ist reserviert.`
+          : `Dadurch bekäme „${page.title}“ die reservierte Adresse ${path}.`,
+      );
+    }
+  }
+  const duplicate = duplicatePath(next);
+  if (duplicate) {
+    const [a, b] = duplicate.pages;
+    const other = a.id === id ? b : a;
+    throw new PageValidationError(
+      a.id === id || b.id === id
+        ? `Die Adresse ${duplicate.path} wird schon von „${other.title}“ verwendet.`
+        : `Dadurch hätten „${a.title}“ und „${b.title}“ dieselbe Adresse ${duplicate.path}.`,
+    );
+  }
+  return pathOverride;
 }
 
 function parseMeta(type: PageRow["type"], meta: unknown): PageMeta {
@@ -149,7 +185,7 @@ export async function createPage(
   const all = await listPages(database);
   const id = crypto.randomUUID();
   const type = values.type ?? "content";
-  validate(all, id, type, input);
+  const pathOverride = validate(all, id, type, input);
 
   const siblings = all.filter((p) => p.parentId === input.parentId);
   const [row] = await write(() =>
@@ -160,6 +196,7 @@ export async function createPage(
         type,
         parentId: input.parentId,
         slug: input.slug,
+        pathOverride,
         title: input.title.trim(),
         status: input.status,
         position: Math.max(-1, ...siblings.map((p) => p.position)) + 1,
@@ -176,7 +213,7 @@ export async function updatePage(id: string, input: PageInput, database: Db = db
   const all = await listPages(database);
   const page = all.find((p) => p.id === id);
   if (!page) throw new PageValidationError("Die Seite existiert nicht mehr.");
-  validate(all, id, page.type, input);
+  const pathOverride = validate(all, id, page.type, input);
 
   const moved = page.parentId !== input.parentId;
   const siblings = all.filter((p) => p.parentId === input.parentId);
@@ -186,6 +223,7 @@ export async function updatePage(id: string, input: PageInput, database: Db = db
       .set({
         parentId: input.parentId,
         slug: input.slug,
+        pathOverride,
         title: input.title.trim(),
         status: input.status,
         // A moved page goes to the end of its new siblings.
@@ -213,23 +251,24 @@ export async function deletePage(id: string, database: Db = db): Promise<void> {
   await database.delete(pages).where(eq(pages.id, id));
 }
 
-/** Moves a page one step up (-1) or down (+1) among its siblings. */
-export async function moveSibling(id: string, delta: -1 | 1, database: Db = db): Promise<void> {
-  const all = await listPages(database);
-  const page = all.find((p) => p.id === id);
-  if (!page) return;
-  const siblings = all
-    .filter((p) => p.parentId === page.parentId)
-    .sort((a, b) => a.position - b.position || a.slug.localeCompare(b.slug));
-  const from = siblings.indexOf(page);
-  const to = from + delta;
-  if (to < 0 || to >= siblings.length) return;
-  siblings.splice(to, 0, ...siblings.splice(from, 1));
+/** Sets the order of the children of `parentId` (or of the roots). `orderedIds` must name them all. */
+export async function reorderSiblings(
+  parentId: string | null,
+  orderedIds: readonly string[],
+  database: Db = db,
+): Promise<void> {
+  const siblings = (await listPages(database)).filter((p) => p.parentId === parentId);
+  const known = new Set(siblings.map((p) => p.id));
+  if (
+    orderedIds.length !== siblings.length ||
+    new Set(orderedIds).size !== orderedIds.length ||
+    !orderedIds.every((id) => known.has(id))
+  ) {
+    throw new PageValidationError("Die Seiten wurden inzwischen geändert. Bitte lade die Übersicht neu.");
+  }
   await database.transaction(async (tx) => {
-    for (const [position, sibling] of siblings.entries()) {
-      if (sibling.position !== position) {
-        await tx.update(pages).set({ position }).where(eq(pages.id, sibling.id));
-      }
+    for (const [position, id] of orderedIds.entries()) {
+      await tx.update(pages).set({ position }).where(eq(pages.id, id));
     }
   });
 }
